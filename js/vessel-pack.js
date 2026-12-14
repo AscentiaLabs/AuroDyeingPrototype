@@ -291,6 +291,161 @@
     };
   }
 
+  /**
+   * Multi-creel fill floor from the worked 10-creel example.
+   * A coarser lot (more creels clubbed) is kept only while fill stays ≥ this.
+   * Deep forest rejects a 2-creel club at 88.8% and keeps 10× V369 at 93.9%.
+   */
+  const CREEL_CLUB_FILL = 0.9;
+
+  function groupCreelCount(group) {
+    const lines = group.lines || [];
+    const warp = lines.filter((l) => String(l.warpWeft || "").toUpperCase() === "WARP");
+    const src = warp.length ? warp : lines;
+    const counts = src.map((l) => Number(l.noOfCreels) || 1);
+    return Math.max(1, ...counts);
+  }
+
+  function formatLotDetails(packages, coneWeight, lots) {
+    const pkg = Math.round(Number(packages));
+    const cone = Number(coneWeight);
+    const coneTxt = Number.isFinite(cone) ? String(cone) : "?";
+    if (lots > 1) return `${pkg}*${coneTxt}*${lots} lots`;
+    return `${pkg}*${coneTxt}`;
+  }
+
+  function workbookOf(group) {
+    const line = (group.lines || []).find((l) => l.workbookVessel != null);
+    if (!line) return null;
+    return {
+      vessel: line.workbookVessel,
+      lots: line.workbookLots,
+      packages: line.workbookPackages,
+      detail: line.workbookDetail,
+      infeasible: !!line.workbookInfeasible,
+    };
+  }
+
+  /**
+   * Equal creel lots. Warp creels are atomic.
+   * Among plans with fill ≥ CREEL_CLUB_FILL, pick the fewest lots
+   * (club as many whole creels as that floor allows). Otherwise max fill.
+   */
+  function chooseCreelPack(totalPackages, creels, master1) {
+    const per = totalPackages / creels;
+    const candidates = [];
+    for (let K = 1; K <= creels; K++) {
+      if (creels % K !== 0) continue;
+      const pkg = per * K;
+      const sel = selectVessel(pkg, master1);
+      if (!sel.ok || !sel.vessel) continue;
+      candidates.push({
+        K,
+        lots: creels / K,
+        packages: pkg,
+        sel,
+        fill: pkg / sel.vessel,
+      });
+    }
+    if (!candidates.length) {
+      const sel = selectVessel(per, master1);
+      return { K: 1, lots: creels, packages: per, sel, fill: sel.fillRatio, blocked: true };
+    }
+    const rich = candidates.filter((c) => c.fill + 1e-9 >= CREEL_CLUB_FILL);
+    const pool = rich.length ? rich : candidates;
+    pool.sort((a, b) => a.lots - b.lots || b.fill - a.fill);
+    return pool[0];
+  }
+
+  /**
+   * One vessel family for a Rule-2 group that has multiple creels.
+   * Returns null for single-creel groups (example2 path unchanged).
+   * Weft-only groups whose creel exceeds the largest vessel return null
+   * so the quantity can be split freely.
+   */
+  function expandCreelGroup(group, master1) {
+    const creels = groupCreelCount(group);
+    if (!(creels > 1) || !group.joinOk || group.packages == null) return null;
+    const hasWarp = (group.lines || []).some((l) => String(l.warpWeft || "").toUpperCase() === "WARP");
+    const caps = bookableCapacities(master1);
+    const largest = caps.length ? caps[caps.length - 1].capacity : 0;
+    const per = group.packages / creels;
+    if (!hasWarp && largest > 0 && per > largest + 1e-9) return null;
+
+    const choice = chooseCreelPack(group.packages, creels, master1);
+    const fraction = choice.K / creels;
+    return {
+      ...group,
+      packages: round(choice.packages, 6),
+      sumInputQty: round(group.sumInputQty * fraction, 6),
+      fullInputQty: group.sumInputQty,
+      fullPackages: group.packages,
+      creelCount: creels,
+      creelsPerLot: choice.K,
+      lotCount: choice.lots,
+      perCreelPackages: round(per, 6),
+      lotDetails: formatLotDetails(choice.packages, group.coneWeight, choice.lots),
+      packMode: "creel",
+      creelBlocked: !!choice.blocked,
+      workbook: workbookOf(group),
+    };
+  }
+
+  /** Re-club creels when the user overrides the vessel capacity. */
+  function retargetCreelLot(lot, master1, vesselOverride) {
+    if (vesselOverride == null || vesselOverride === "" || !(lot.creelCount > 1)) return lot;
+    const capacity = Number(vesselOverride);
+    const per = lot.perCreelPackages;
+    const creels = lot.creelCount;
+    let K = null;
+    for (let k = creels; k >= 1; k--) {
+      if (creels % k === 0 && per * k <= capacity + 1e-9) {
+        K = k;
+        break;
+      }
+    }
+    const caps = bookableCapacities(master1);
+    const match = caps.find((c) => c.capacity === capacity);
+    const fullInput = lot.fullInputQty != null ? lot.fullInputQty : lot.sumInputQty;
+    if (K == null) {
+      return {
+        ...lot,
+        packages: round(per, 6),
+        sumInputQty: round(fullInput / creels, 6),
+        creelsPerLot: 1,
+        lotCount: creels,
+        vessel: capacity,
+        vesselCategory: match ? match.category : String(capacity),
+        fillRatio: capacity > 0 ? round(per / capacity, 4) : null,
+        underload: false,
+        suggest: null,
+        vesselOk: false,
+        vesselManual: true,
+        vesselReason: `One creel is ${per.toFixed(2)} pkg, above vessel ${capacity}`,
+        lotDetails: formatLotDetails(per, lot.coneWeight, creels),
+      };
+    }
+    const pkg = per * K;
+    const lots = creels / K;
+    const fill = capacity > 0 ? pkg / capacity : null;
+    return {
+      ...lot,
+      packages: round(pkg, 6),
+      sumInputQty: round(fullInput * (K / creels), 6),
+      creelsPerLot: K,
+      lotCount: lots,
+      vessel: capacity,
+      vesselCategory: match ? match.category : String(capacity),
+      fillRatio: fill != null ? round(fill, 4) : null,
+      underload: fill != null && fill < UNDERLOAD_RATIO,
+      suggest: null,
+      vesselOk: match != null,
+      vesselManual: true,
+      vesselReason: match == null ? `Vessel ${capacity} not in Master1 weaving list` : null,
+      lotDetails: formatLotDetails(pkg, lot.coneWeight, lots),
+    };
+  }
+
   global.AuroVesselPack = {
     packGroups,
     applyVesselOverride,
@@ -298,5 +453,11 @@
     firstFitDecreasing,
     linePackages,
     UNDERLOAD_RATIO,
+    CREEL_CLUB_FILL,
+    expandCreelGroup,
+    retargetCreelLot,
+    chooseCreelPack,
+    formatLotDetails,
+    groupCreelCount,
   };
 })(typeof window !== "undefined" ? window : globalThis);

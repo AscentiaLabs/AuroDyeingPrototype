@@ -5,7 +5,7 @@
 (function (global) {
   const { lookupNorm, lookupConeWeight, selectVessel, bookableCapacities } = global.AuroMasters;
   const { buildClubbingGroups } = global.AuroClubbing;
-  const { packGroups, applyVesselOverride } = global.AuroVesselPack;
+  const { packGroups, applyVesselOverride, expandCreelGroup, retargetCreelLot } = global.AuroVesselPack;
 
   function round(n, d = 6) {
     if (n == null || Number.isNaN(n)) return n;
@@ -152,18 +152,30 @@
     const clubbed = buildClubbingGroups(lines);
     const useAutoPlan = !!planOptions.autoPlan;
 
+    const creelLots = [];
+    const plain = [];
+    for (const g of clubbed) {
+      const lot = expandCreelGroup(g, data.master1);
+      if (lot) creelLots.push(lot);
+      else plain.push(g);
+    }
+
     let groups;
     if (useAutoPlan) {
-      groups = packGroups(clubbed, data.master1, planOptions).map((g) => {
+      groups = packGroups(plain, data.master1, planOptions).map((g) => {
         const key = groupKey(g);
         return applyVesselOverride(g, data.master1, vesselOverrides[key]);
       });
     } else {
       // Classic path — preserves example2 selectVessel lots (26/26 verify)
-      groups = clubbed.map((g) => {
+      groups = plain.map((g) => {
         const key = groupKey(g);
         return applyVesselSelection(g, data.master1, vesselOverrides[key]);
       });
+    }
+    for (const lot of creelLots) {
+      const selected = applyVesselSelection(lot, data.master1, null);
+      groups.push(retargetCreelLot(selected, data.master1, vesselOverrides[groupKey(selected)]));
     }
 
     groups.sort((a, b) => (b.packages || 0) - (a.packages || 0));
@@ -193,6 +205,10 @@
         groupKey: groupKey(g),
         packMode: g.packMode || (useAutoPlan ? "auto" : "classic"),
         splitForCapacity: !!g.splitForCapacity,
+        lotCount: g.lotCount || 1,
+        lotDetails: g.lotDetails || null,
+        creelCount: g.creelCount || 1,
+        creelsPerLot: g.creelsPerLot || 1,
       }));
 
     const heat = buildHeatMap(groups, data.master1);
@@ -220,7 +236,7 @@
     for (const g of groups) {
       if (g.vessel == null || !g.reqDate || !g.vesselCategory) continue;
       const k = `${g.vesselCategory}||${g.reqDate}`;
-      byKey.set(k, (byKey.get(k) || 0) + 1);
+      byKey.set(k, (byKey.get(k) || 0) + (g.lotCount || 1));
     }
     const warns = [];
     for (const [k, booked] of byKey) {
@@ -259,9 +275,9 @@
       .map((v) => {
         const cells = {};
         for (const d of dates) {
-          const booked = groups.filter(
-            (g) => g.reqDate === d && g.vesselCategory === v.label && g.vessel != null
-          ).length;
+          const booked = groups
+            .filter((g) => g.reqDate === d && g.vesselCategory === v.label && g.vessel != null)
+            .reduce((s, g) => s + (g.lotCount || 1), 0);
           const cap = v.capDay || 0;
           const pct = cap > 0 ? (booked / cap) * 100 : booked > 0 ? 100 : 0;
           cells[d] = { booked, cap, pct: round(pct, 1) };
@@ -345,6 +361,8 @@
     const headers = [
       "Dyeing Vessel",
       "Vessel Category",
+      "Lots",
+      "Lot Detail",
       "Packages",
       "Fill %",
       "Input Date",
@@ -361,24 +379,32 @@
       if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
       return s;
     };
-    const rows = (summary || []).map((r) =>
-      [
-        r.dyeingVessel,
-        r.vesselCategory,
-        r.packages,
-        r.fillPct,
-        r.inputDate,
-        r.clubbed,
-        r.fabricSO,
-        r.saleOrderNo,
-        r.lineNos,
-        r.fabricProductCode || "",
-        r.customer,
-        shadeByKey.get(r.groupKey) || "",
-      ]
-        .map(escapeCell)
-        .join(",")
-    );
+    const rows = [];
+    for (const r of summary || []) {
+      const n = r.lotCount || 1;
+      for (let i = 1; i <= n; i++) {
+        rows.push(
+          [
+            r.dyeingVessel,
+            r.vesselCategory,
+            `${i}/${n}`,
+            r.lotDetails || "",
+            r.packages,
+            r.fillPct,
+            r.inputDate,
+            r.clubbed,
+            r.fabricSO,
+            r.saleOrderNo,
+            r.lineNos,
+            r.fabricProductCode || "",
+            r.customer,
+            shadeByKey.get(r.groupKey) || "",
+          ]
+            .map(escapeCell)
+            .join(",")
+        );
+      }
+    }
     return [headers.join(","), ...rows].join("\n");
   }
 
@@ -459,6 +485,75 @@
     };
   }
 
+  /**
+   * Compare a plan to the multi-creel workbook's vessel / lot-detail columns.
+   * DK NAVY is tagged infeasible: 221 packages do not fit vessel 200.
+   */
+  function runMultiCreelCheck(planResult, expectations) {
+    const checks = [];
+    let pass = 0;
+    let fail = 0;
+    for (const exp of expectations || []) {
+      const group = (planResult.groups || []).find(
+        (g) => g.productCode === exp.productCode || (g.lines || []).some((l) => l.labRef === exp.labRef)
+      );
+      const row = { labRef: exp.labRef, tests: [] };
+      if (!group) {
+        row.tests.push({ name: "group", pass: false, expected: exp.labRef, actual: "missing" });
+        fail++;
+        checks.push(row);
+        continue;
+      }
+      const rounded = Math.round(group.packages);
+      if (exp.infeasible) {
+        const fits = group.vesselOk && group.packages <= Number(group.vessel) + 1e-6;
+        const avoided = Number(group.vessel) !== Number(exp.vessel);
+        const ok = fits && avoided;
+        row.tests.push({
+          name: "workbook vessel infeasible",
+          pass: ok,
+          expected: `not V${exp.vessel} (${exp.detail} does not fit)`,
+          actual: `V${group.vessel} × ${group.lotCount || 1} · ${group.lotDetails}`,
+        });
+        ok ? pass++ : fail++;
+      } else {
+        const vesOk = Number(group.vessel) === Number(exp.vessel);
+        const lotsOk = Number(group.lotCount || 1) === Number(exp.lots);
+        const pkgOk = Math.abs(rounded - Number(exp.packages)) <= 1;
+        row.tests.push({
+          name: "vessel",
+          pass: vesOk,
+          expected: exp.vessel,
+          actual: group.vessel,
+        });
+        row.tests.push({
+          name: "lots",
+          pass: lotsOk,
+          expected: exp.lots,
+          actual: group.lotCount || 1,
+        });
+        row.tests.push({
+          name: "packages",
+          pass: pkgOk,
+          expected: exp.packages,
+          actual: rounded,
+        });
+        vesOk ? pass++ : fail++;
+        lotsOk ? pass++ : fail++;
+        pkgOk ? pass++ : fail++;
+      }
+      checks.push(row);
+    }
+    return {
+      name: "multi-creel example",
+      pass,
+      fail,
+      total: pass + fail,
+      allPass: fail === 0,
+      checks,
+    };
+  }
+
   global.AuroPlanner = {
     inputQuantity,
     enrichLines,
@@ -471,6 +566,7 @@
     lotsForHeatCell,
     summaryToCsv,
     runAcceptance,
+    runMultiCreelCheck,
     bookableCapacities,
     round,
   };

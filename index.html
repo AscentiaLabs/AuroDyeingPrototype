@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Auro — AI Vessel Planning</title>
+  <title>Auro — Planning desk</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@96..125,400..700&family=IBM+Plex+Mono:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -16,83 +16,70 @@
       <div class="brand">
         <div class="brand-mark" aria-hidden="true"><span class="brand-mark-core">A</span></div>
         <div>
-          <div class="brand-name">Auro <span class="brand-ai">AI</span></div>
-          <div class="brand-sub">Vardhman · Inference engine</div>
+          <div class="brand-name">Auro</div>
+          <div class="brand-sub">Vardhman planning desk</div>
         </div>
       </div>
 
-      <div class="model-chip" aria-live="polite">
-        <span class="model-dot" aria-hidden="true"></span>
-        <span class="model-meta">
-          <strong>auro-vessel-pack</strong>
-          <small>model online · low latency</small>
-        </span>
-      </div>
-
-      <p class="rail-label">Intelligence</p>
+      <p class="rail-label">Order</p>
       <nav class="nav" id="main-nav" aria-label="Planning">
-        <button type="button" class="nav-btn" data-view="stage2" aria-selected="true">
+        <button type="button" class="nav-btn" data-view="stage3" aria-selected="true">
+          <span class="nav-stage s3">S3</span>
+          <span>
+            <strong>Weaving</strong>
+            <small>Order, looms, greige date</small>
+          </span>
+        </button>
+        <button type="button" class="nav-btn" data-view="stage1">
+          <span class="nav-stage s1">S1</span>
+          <span>
+            <strong>Grey yarn</strong>
+            <small>Count, stock, yarn date</small>
+          </span>
+        </button>
+        <button type="button" class="nav-btn" data-view="stage2">
           <span class="nav-stage s2">S2</span>
           <span>
             <strong>Yarn dyeing</strong>
-            <small>Signal · clubbing</small>
+            <small>Lines and clubbing</small>
           </span>
         </button>
-        <button type="button" class="nav-btn nav-btn-ai" data-view="vessels">
-          <span class="nav-stage ai">AI</span>
+        <button type="button" class="nav-btn" data-view="vessels">
+          <span class="nav-stage">VP</span>
           <span>
-            <strong>Vessel Planning</strong>
-            <small>Inference views</small>
+            <strong>Vessel plan</strong>
+            <small>Lots, capacity, summary</small>
           </span>
         </button>
+        <button type="button" class="nav-btn" disabled title="Finishing capacity is not in the supplied sheets">
+          <span class="nav-stage s4">S4</span>
+          <span>
+            <strong>Finishing</strong>
+            <small>K5 offset only</small>
+          </span>
+        </button>
+      </nav>
+
+      <p class="rail-label">Setup</p>
+      <nav class="nav" aria-label="Setup">
         <button type="button" class="nav-btn" data-view="masters">
           <span class="nav-stage">M</span>
           <span>
             <strong>Masters</strong>
-            <small>Model constraints</small>
+            <small>Vessels, norms, cones</small>
           </span>
         </button>
-      </nav>
-
-      <p class="rail-label">Stages</p>
-      <nav class="nav muted" aria-label="Other stages">
-        <button type="button" class="nav-btn" disabled title="Coming soon">
-          <span class="nav-stage s1">S1</span>
-          <span>
-            <strong>Grey yarn</strong>
-            <small>Coming soon</small>
-          </span>
-        </button>
-        <button type="button" class="nav-btn" disabled title="Coming soon">
-          <span class="nav-stage s3">S3</span>
-          <span>
-            <strong>Weaving</strong>
-            <small>Coming soon</small>
-          </span>
-        </button>
-        <button type="button" class="nav-btn" disabled title="Coming soon">
-          <span class="nav-stage s4">S4</span>
-          <span>
-            <strong>Finishing</strong>
-            <small>Coming soon</small>
-          </span>
-        </button>
-      </nav>
-
-      <p class="rail-label">Demo</p>
-      <nav class="nav" aria-label="Demo">
         <button type="button" class="nav-btn" data-view="settings">
-          <span class="nav-stage">⚙</span>
+          <span class="nav-stage">S</span>
           <span>
             <strong>Settings</strong>
-            <small>Demo data · verify</small>
+            <small>Examples and checks</small>
           </span>
         </button>
       </nav>
 
       <div class="rail-foot">
-        <div class="proto-chip">AI · Stage 2</div>
-        <p>Ingest lines → club → run inference → Summary 1 handoff.</p>
+        <p>Load a weaving order, then plan it. Dates run backward from the customer date.</p>
       </div>
     </aside>
 
@@ -101,32 +88,198 @@
       <header class="topbar">
         <div class="topbar-text">
           <div class="eyebrow">
-            <span class="proto-badge">AI Engine</span>
-            <span class="live-pill"><i></i> Live</span>
-            <span id="view-crumb">Stage 2 · Yarn dyeing</span>
+            <span id="view-crumb">Weaving</span>
           </div>
-          <h1 id="view-title">Yarn dyeing planner</h1>
-          <p id="view-desc">Feed dyeing lines into the model. Club, then run AI vessel inference.</p>
+          <h1 id="view-title">Plan the weaving order</h1>
+          <p id="view-desc">Customer date, grey yarn, dyeing, looms, and the greige date.</p>
         </div>
         <div class="topbar-actions">
           <button type="button" class="btn ghost" id="btn-undo" title="Undo (Ctrl+Z)">Undo</button>
-          <button type="button" class="btn" id="btn-new-line">New Line</button>
-          <button type="button" class="btn primary ai-run" id="btn-auto-plan" title="Run AI vessel packing">
-            <span class="ai-run-label">Run AI Plan</span>
-          </button>
-          <button type="button" class="btn" id="btn-plan">Recompute</button>
-          <button type="button" class="btn" id="btn-copy-plan" disabled title="Copy Summary 1 CSV">Export Plan</button>
+          <button type="button" class="btn" id="btn-new-line" hidden>New line</button>
+          <button type="button" class="btn primary" id="btn-plan-order" title="Reverse-schedule grey yarn, dyeing, and weaving">Plan order</button>
+          <button type="button" class="btn" id="btn-auto-plan" hidden title="Pack vessels for the current dyeing lines">Pack vessels</button>
+          <button type="button" class="btn" id="btn-plan" hidden>Recompute</button>
+          <button type="button" class="btn" id="btn-copy-plan" hidden disabled title="Copy Summary 1 CSV">Export plan</button>
         </div>
       </header>
 
-      <div class="chips-bar" id="chips-bar" aria-label="Orders by fabric and dyeing SO"></div>
+      <div class="chips-bar" id="chips-bar" aria-label="Orders by fabric and dyeing SO" hidden></div>
 
       <main class="main" id="main">
-        <!-- Stage 2 home -->
+        <section class="view" id="view-stage3" data-view="stage3">
+          <div class="order-board" id="order-identity">
+            <p class="order-empty">No weaving order loaded. Load BLS81_S81-26004190, or enter the dates and greige metres.</p>
+          </div>
+          <div class="order-actions">
+            <button type="button" class="btn" id="btn-load-order">Load weaving order</button>
+            <button type="button" class="btn" id="btn-load-weave">Load 11 Dec example</button>
+            <button type="button" class="btn primary" id="btn-plan-order-s3">Plan order</button>
+          </div>
+          <div class="kpi-strip plan-dates" id="commit-kpis"></div>
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>Planning steps</h2>
+                <p class="panel-sub">Revised CR, grey yarn, dyeing date, looms, reed, plot, greige date.</p>
+              </div>
+            </div>
+            <ol id="plan-steps" class="plan-steps">
+              <li class="plan-step-empty">Plan the order to see the seven steps.</li>
+            </ol>
+            <details class="calc-details">
+              <summary>Calculation detail</summary>
+              <div id="commit-trace" class="trace-box">Enter the order and run Plan order.</div>
+            </details>
+          </div>
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>Loom plan</h2>
+                <p class="panel-sub">The greige date is the last day this order is on the loom.</p>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data" id="tbl-loom-plot">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Booked</th>
+                    <th>Free</th>
+                    <th>This order</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><td colspan="4">Plan an order to plot looms.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>Order inputs</h2>
+                <p class="panel-sub">Change any value, then plan again.</p>
+              </div>
+            </div>
+            <form id="form-commit" autocomplete="off">
+              <fieldset class="commit-grid">
+                <legend>Dates and quantity</legend>
+                <label>Document
+                  <input name="docNo" spellcheck="false">
+                </label>
+                <label>Customer requirement
+                  <input name="customerDate" type="date" required>
+                </label>
+                <label>LD/DL approval
+                  <input name="approvalDate" type="date" required>
+                </label>
+                <label>Revised CR
+                  <input name="revisedCrDate" type="date">
+                </label>
+                <label>K5 code
+                  <input name="k5Code" placeholder="CT-SF" spellcheck="false">
+                </label>
+                <label>K5 days
+                  <input name="k5Days" type="number" step="any" min="0">
+                </label>
+                <label>Greige metres
+                  <input name="greigeMetres" type="number" step="any" min="0" required>
+                </label>
+                <label>Creels
+                  <input name="creels" type="number" step="1" min="1" value="1">
+                </label>
+              </fieldset>
+              <fieldset class="commit-grid">
+                <legend>Fabric and loom</legend>
+                <label class="wide">Construction
+                  <input name="construction" spellcheck="false">
+                </label>
+                <label>Grey K1
+                  <input name="greyK1" spellcheck="false">
+                </label>
+                <label>Looms
+                  <input name="loomsQty" placeholder="AJ 2C/AJ 4C" spellcheck="false">
+                </label>
+                <label>Loom family
+                  <select name="loomFamily">
+                    <option value="AJ">Airjet</option>
+                    <option value="RP">Rapier</option>
+                  </select>
+                </label>
+                <label>Loom type
+                  <input name="loomType" placeholder="Leave blank to use the loom plan" spellcheck="false">
+                </label>
+                <label>Metres / day
+                  <input name="metresPerDay" type="number" step="any" min="0" placeholder="From the loom plan">
+                </label>
+                <label>RPM
+                  <input name="rpm" type="number" step="any" min="0">
+                </label>
+                <label>PPI
+                  <input name="ppi" type="number" step="any" min="0">
+                </label>
+                <label>Efficiency
+                  <input name="efficiency" type="number" step="any" min="0" placeholder="0.88 or 88">
+                </label>
+                <label>Planned looms
+                  <input name="plannedLooms" type="number" step="1" min="0">
+                </label>
+              </fieldset>
+              <fieldset class="commit-grid">
+                <legend>Reed</legend>
+                <label>Reed count
+                  <input name="reedCount" type="number" step="any" min="0">
+                </label>
+                <label>Reed space
+                  <input name="reedSpace" type="number" step="any" min="0">
+                </label>
+                <label>Engaged reeds
+                  <input name="engagedReeds" type="number" step="1" min="0" value="0">
+                </label>
+                <label>Reed cost
+                  <input name="reedCost" type="number" step="any" min="0" value="10000">
+                </label>
+              </fieldset>
+              <fieldset class="commit-grid">
+                <legend>Grey yarn override</legend>
+                <p class="field-note">Leave stock blank to check each dyeing mixing on the dashboard.</p>
+                <label>Yarn comment / key
+                  <input name="yarnComment" placeholder="NY-20024" spellcheck="false">
+                </label>
+                <label>Yarn count
+                  <input name="yarnCount" placeholder="1/40.0" spellcheck="false">
+                </label>
+                <label>Yarn stock kg
+                  <input name="stockKg" type="number" step="any" placeholder="From dashboard">
+                </label>
+                <label>Dyed-yarn pending kg
+                  <input name="pendingKg" type="number" step="any" placeholder="From dashboard">
+                </label>
+                <label>Grey yarn date
+                  <input name="yarnDate" type="date">
+                </label>
+              </fieldset>
+            </form>
+          </div>
+        </section>
+
+        <section class="view" id="view-stage1" data-view="stage1" hidden>
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>Grey yarn</h2>
+                <p class="panel-sub">Count-wise pending first, then stock. Warp and weft are checked on each mixing. A shortfall uses the marketing date.</p>
+              </div>
+            </div>
+            <div id="yarn-balance">Plan an order to see the grey-yarn check.</div>
+          </div>
+        </section>
+
         <section class="view" id="view-stage2" data-view="stage2" hidden>
           <div class="toolbar-row">
-            <p class="hint" id="empty-cta">New Line → <strong>Run AI Plan</strong> — or load the example2 demo.</p>
+            <p class="hint" id="empty-cta">Add a line, pack vessels, or load a worked example.</p>
             <button type="button" class="btn sm" id="btn-load-demo-inline">Load Example2 Demo</button>
+            <button type="button" class="btn sm" id="btn-load-creel-inline">Load Multi-Creel Example</button>
           </div>
 
           <div class="health-strip" id="health-strip" aria-live="polite"></div>
@@ -147,7 +300,7 @@
                       <button type="button" class="seg-btn" role="tab" id="tab-all-lines" aria-selected="false" data-lines-mode="all">All Lines</button>
                     </div>
                     <button type="button" class="btn sm" id="btn-new-line-2">Add Line</button>
-                    <button type="button" class="btn sm primary ai-run" id="btn-auto-plan-inline">Run AI Plan</button>
+                    <button type="button" class="btn sm primary" id="btn-auto-plan-inline">Pack vessels</button>
                     <button type="button" class="btn sm ghost danger" id="btn-clear-orders" title="Clear all lines">Clear All</button>
                   </div>
                 </div>
@@ -162,6 +315,7 @@
                         <th>Mixing</th>
                         <th>W/W</th>
                         <th>Qty kg</th>
+                        <th>Creels</th>
                         <th>Norm</th>
                         <th>Cone</th>
                         <th>Input kg</th>
@@ -202,10 +356,10 @@
                   <div>
                     <span class="io-tag process">Process</span>
                     <h2>Clubbing review</h2>
-                    <p class="panel-sub">Rule 2 grouping — then send lots to the AI vessel engine.</p>
+                    <p class="panel-sub">Grouped by mixing, shade, and requirement date.</p>
                   </div>
                   <div class="panel-actions">
-                    <button type="button" class="btn sm primary ai-run" id="btn-goto-vessels">Open AI views →</button>
+                    <button type="button" class="btn sm primary" id="btn-goto-vessels">Open vessel plan</button>
                   </div>
                 </div>
                 <div class="club-list" id="club-list"></div>
@@ -218,8 +372,8 @@
         <section class="view" id="view-vessels" data-view="vessels" hidden>
           <div class="kpi-strip" id="kpi-strip"></div>
 
-          <div class="pane-tabs pane-tabs-ai" role="tablist" aria-label="Vessel Planning AI views">
-            <button type="button" class="pane-tab" role="tab" id="tab-ai" data-vessel-tab="ai" aria-controls="pane-ai" aria-selected="true">Inference</button>
+          <div class="pane-tabs" role="tablist" aria-label="Vessel plan views">
+            <button type="button" class="pane-tab" role="tab" id="tab-ai" data-vessel-tab="ai" aria-controls="pane-ai" aria-selected="true">Pack</button>
             <button type="button" class="pane-tab" role="tab" id="tab-lots" data-vessel-tab="lots" aria-controls="pane-lots" aria-selected="false">Vessel lots</button>
             <button type="button" class="pane-tab" role="tab" id="tab-capacity" data-vessel-tab="capacity" aria-controls="pane-capacity" aria-selected="false">Capacity map</button>
             <button type="button" class="pane-tab" role="tab" id="tab-summary" data-vessel-tab="summary" aria-controls="pane-summary" aria-selected="false">Handoff</button>
@@ -230,13 +384,12 @@
               <div class="panel ai-plan-panel">
                 <div class="panel-head">
                   <div>
-                    <span class="io-tag ai">Inference</span>
-                    <h2>Model output · vessel pack</h2>
-                    <p class="panel-sub">auro-vessel-pack assigns Master1 tanks from clubbed lots. Accept, override, then export Summary 1.</p>
+                    <h2>Vessel pack</h2>
+                    <p class="panel-sub">Assigns Master1 tanks from clubbed lots. Accept, override, then export Summary 1.</p>
                   </div>
                   <div class="panel-actions">
                     <span class="tag" id="pack-mode-tag">Classic</span>
-                    <button type="button" class="btn sm primary ai-run" id="btn-auto-plan-vessels">Run AI Plan</button>
+                    <button type="button" class="btn sm primary" id="btn-auto-plan-vessels">Pack vessels</button>
                   </div>
                 </div>
                 <div id="ai-plan-body" class="ai-plan-body"></div>
@@ -304,6 +457,8 @@
                     <thead>
                       <tr>
                         <th>Vessel</th>
+                        <th>Lots</th>
+                        <th>Lot detail</th>
                         <th>Packages</th>
                         <th>Fill</th>
                         <th>Input Date</th>
@@ -328,6 +483,7 @@
             <button type="button" class="pane-tab" role="tab" id="tab-m1" data-masters-tab="m1" aria-controls="pane-m1" aria-selected="true">Master1 · Vessels</button>
             <button type="button" class="pane-tab" role="tab" id="tab-m2" data-masters-tab="m2" aria-controls="pane-m2" aria-selected="false">Master2 · Norms</button>
             <button type="button" class="pane-tab" role="tab" id="tab-m3" data-masters-tab="m3" aria-controls="pane-m3" aria-selected="false">Master3 · Cone</button>
+            <button type="button" class="pane-tab" role="tab" id="tab-rules" data-masters-tab="rules" aria-controls="pane-rules" aria-selected="false">Weaving rules</button>
           </div>
 
           <div class="masters-panes">
@@ -403,6 +559,22 @@
                 </div>
               </div>
             </div>
+
+            <div class="masters-pane" id="pane-rules" role="tabpanel" data-masters-pane="rules" aria-labelledby="tab-rules" hidden>
+              <div class="panel">
+                <div class="panel-head">
+                  <div>
+                    <span class="io-tag input">Input</span>
+                    <h2>Weaving day counts</h2>
+                    <p class="panel-sub">Workbook constants. Cell formulas use 4 preparation days and 2 packing days. The 35-day gate switches the plan onto the 45-day second choice.</p>
+                  </div>
+                  <div class="panel-actions">
+                    <button type="button" class="btn sm primary" id="btn-rules-save">Save rules</button>
+                  </div>
+                </div>
+                <form id="form-rules" class="commit-grid"></form>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -413,11 +585,12 @@
               <div>
                 <span class="io-tag process">Demo</span>
                 <h2>Demo data &amp; session</h2>
-                <p class="panel-sub">Load the example2 workbook case, or reset your working set.</p>
+                <p class="panel-sub">Load a worked workbook case, or reset your working set.</p>
               </div>
             </div>
             <div class="settings-actions">
               <button type="button" class="btn primary" id="btn-load-demo">Load Example2 Demo</button>
+              <button type="button" class="btn" id="btn-load-creel">Load Multi-Creel Example</button>
               <button type="button" class="btn" id="btn-reset-session">Reset Session</button>
               <button type="button" class="btn ghost" id="btn-reset-masters-settings">Reset Masters To Seed</button>
               <button type="button" class="btn ghost" id="btn-use-master2">Use Master2 Norms on All Lines</button>
@@ -434,6 +607,28 @@
               <button type="button" class="btn sm" id="btn-verify">Run Verify</button>
             </div>
             <div id="verify-result" class="verify-box idle">Click Run Verify after loading the example2 demo (with seed norms).</div>
+          </div>
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <span class="io-tag process">Dev</span>
+                <h2>Verify multi-creel example</h2>
+                <p class="panel-sub">Checks the 10-creel CLC order against the workbook vessel and lot-detail columns.</p>
+              </div>
+              <button type="button" class="btn sm" id="btn-verify-creel">Run Multi-Creel Check</button>
+            </div>
+            <div id="verify-creel-result" class="verify-box idle">Load the multi-creel example, then run the check.</div>
+          </div>
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <span class="io-tag process">Dev</span>
+                <h2>Verify December weaving orders</h2>
+                <p class="panel-sub">Checks the five worked sheets against the cell formulas: anchor, weaving commitment, weave days, taper, and dyed-yarn offset.</p>
+              </div>
+              <button type="button" class="btn sm" id="btn-verify-weave">Run weaving check</button>
+            </div>
+            <div id="verify-weave-result" class="verify-box idle">Run the check against the December formulas.</div>
           </div>
         </section>
       </main>
@@ -514,6 +709,11 @@
   <script src="js/clubbing.js"></script>
   <script src="js/vessel-pack.js"></script>
   <script src="js/planner.js"></script>
+  <script src="js/multi-creel.js"></script>
+  <script src="js/commitment.js"></script>
+  <script src="js/constraints.js"></script>
+  <script src="js/chain.js"></script>
+  <script src="js/commitment-fixtures.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

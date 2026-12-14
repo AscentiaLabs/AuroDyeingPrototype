@@ -15,6 +15,7 @@
     normSourceBadge,
     lotsForHeatCell,
     summaryToCsv,
+    runMultiCreelCheck,
   } = window.AuroPlanner;
   const {
     lookupNorm,
@@ -33,30 +34,40 @@
     new Intl.NumberFormat(undefined, { maximumFractionDigits: d, minimumFractionDigits: 0 });
 
   const VIEWS = {
+    stage3: {
+      crumb: "Weaving",
+      title: "Plan the weaving order",
+      desc: "Customer date back through K5, looms, dyeing, and the greige date.",
+    },
+    stage1: {
+      crumb: "Grey yarn",
+      title: "Grey yarn cover",
+      desc: "Count-wise pending first, then stock. A shortfall uses the marketing date.",
+    },
     stage2: {
-      crumb: "Stage 2 · Yarn dyeing",
-      title: "Yarn dyeing · signal ingest",
-      desc: "Feed dyeing lines into the model. Club assortments, then run AI vessel inference.",
+      crumb: "Yarn dyeing",
+      title: "Dyeing lines",
+      desc: "Warp and weft lines for this order. Club them, then pack vessels.",
     },
     vessels: {
-      crumb: "Stage 2 · Vessel Planning",
-      title: "Vessel Planning · AI engine",
-      desc: "Live inference views — model output, tank lots, capacity map, Summary 1 handoff.",
+      crumb: "Vessel plan",
+      title: "Vessel plan",
+      desc: "Tank lots, the capacity map, and the Summary 1 handoff.",
     },
     masters: {
-      crumb: "Masters · constraints",
-      title: "Model constraints",
-      desc: "Vessel capacities, input norms, and cone weights the packer optimizes against.",
+      crumb: "Masters",
+      title: "Masters",
+      desc: "Vessel capacities, input norms, and cone weights.",
     },
     settings: {
       crumb: "Settings",
-      title: "Demo & session",
-      desc: "Load example2 demo data, reset the session, or run an engineering verify.",
+      title: "Session",
+      desc: "Load a worked example, reset the session, or run the weaving checks.",
     },
   };
 
   const state = {
-    view: "stage2",
+    view: "stage3",
     orders: [],
     masters: cloneMasters(seedData),
     overrides: {},
@@ -71,6 +82,11 @@
     autoPlanMode: false,
     vesselTab: "ai",
     mastersTab: "m1",
+    rules: window.AuroCommitment ? window.AuroCommitment.defaultRules() : {},
+    commitOrder: null,
+    chain: null,
+    constraints: null,
+    weaveOrders: [],
   };
 
   let toastTimer = null;
@@ -130,6 +146,8 @@
           vesselOverrides: state.vesselOverrides,
           selectedId: state.selectedId,
           autoPlanMode: state.autoPlanMode,
+          rules: state.rules,
+          commitOrder: state.commitOrder,
         })
       );
     } catch (_) {
@@ -157,6 +175,8 @@
       state.vesselOverrides = saved.vesselOverrides || {};
       state.selectedId = saved.selectedId || state.orders[0]?.id || null;
       state.autoPlanMode = !!saved.autoPlanMode;
+      if (saved.rules) state.rules = window.AuroCommitment.defaultRules(saved.rules);
+      if (saved.commitOrder) state.commitOrder = saved.commitOrder;
       return true;
     } catch (_) {
       return false;
@@ -169,6 +189,18 @@
     state.vesselOverrides = {};
     state.selectedId = state.orders[0]?.id || null;
     state.autoPlanMode = false;
+    if (opts.resetMasters !== false) {
+      state.masters = cloneMasters(seedData);
+    }
+  }
+
+  function seedMultiCreel(opts = {}) {
+    const pack = window.AURO_MULTI_CREEL;
+    state.orders = cloneOrders(pack.orders);
+    state.overrides = {};
+    state.vesselOverrides = {};
+    state.selectedId = state.orders[0]?.id || null;
+    state.autoPlanMode = true;
     if (opts.resetMasters !== false) {
       state.masters = cloneMasters(seedData);
     }
@@ -233,7 +265,7 @@
   }
 
   function setView(view) {
-    if (!VIEWS[view]) view = "stage2";
+    if (!VIEWS[view]) view = "stage3";
     state.view = view;
     document.querySelectorAll(".view").forEach((el) => {
       el.hidden = el.dataset.view !== view;
@@ -241,10 +273,26 @@
     document.querySelectorAll(".nav-btn[data-view]").forEach((btn) => {
       btn.setAttribute("aria-selected", btn.dataset.view === view ? "true" : "false");
     });
-    const meta = VIEWS[view] || VIEWS.stage2;
+    const meta = VIEWS[view] || VIEWS.stage3;
     document.getElementById("view-crumb").textContent = meta.crumb;
     document.getElementById("view-title").textContent = meta.title;
     document.getElementById("view-desc").textContent = meta.desc;
+    syncChrome(view);
+  }
+
+  function syncChrome(view) {
+    const dyeing = view === "stage2" || view === "vessels";
+    const chips = document.getElementById("chips-bar");
+    if (chips) chips.hidden = !dyeing;
+    const show = (id, on) => {
+      const el = document.getElementById(id);
+      if (el) el.hidden = !on;
+    };
+    show("btn-new-line", view === "stage2");
+    show("btn-auto-plan", dyeing);
+    show("btn-plan", dyeing);
+    show("btn-copy-plan", view === "vessels");
+    show("btn-plan-order", view === "stage3" || view === "stage1" || view === "stage2");
   }
 
   function setLinesMode(mode) {
@@ -286,7 +334,7 @@
   }
 
   function setMastersTab(tab) {
-    const id = ["m1", "m2", "m3"].includes(tab) ? tab : "m1";
+    const id = ["m1", "m2", "m3", "rules"].includes(tab) ? tab : "m1";
     state.mastersTab = id;
     document.querySelectorAll("[data-masters-tab]").forEach((btn) => {
       const on = btn.dataset.mastersTab === id;
@@ -306,7 +354,7 @@
     state.autoPlanMode = true;
     persist();
     replan();
-    const lots = (state.plan?.groups || []).filter((g) => g.vessel != null).length;
+    const lots = (state.plan?.groups || []).reduce((s, g) => s + (g.vessel != null ? g.lotCount || 1 : 0), 0);
     toast(`AI inference complete — ${lots} lot${lots === 1 ? "" : "s"} packed`);
     setView("vessels");
     setVesselTab("ai");
@@ -376,6 +424,9 @@
     renderLotPanel();
     renderSummary();
     renderMasters();
+    renderRules();
+    renderChain();
+    renderOrderIdentity();
     renderSessionHint();
     updateCsvButtons();
     setLinesMode(state.linesMode);
@@ -406,7 +457,7 @@
     const lines = state.plan?.lines || [];
     if (!lines.length) {
       el.className = "health-strip";
-      el.innerHTML = `<div class="health-row"><div class="health-metric"><span class="label">Master join</span><span class="value">—</span></div><span class="hint">New Line → Run AI Plan.</span></div>`;
+      el.innerHTML = `<div class="health-row"><div class="health-metric"><span class="label">Master join</span><span class="value">—</span></div><span class="hint">Add a line, then pack vessels.</span></div>`;
       return;
     }
     const cov = joinCoverage(lines);
@@ -468,7 +519,7 @@
   function renderChips() {
     const bar = document.getElementById("chips-bar");
     if (!state.orders.length) {
-      bar.innerHTML = `<div class="empty" style="padding:10px 14px;width:100%"><strong>No lines yet</strong> New Line → Run AI Plan, or Load Example2 Demo.</div>`;
+      bar.innerHTML = `<div class="empty" style="padding:10px 14px;width:100%"><strong>No lines yet</strong> Add a line or load a worked example.</div>`;
       return;
     }
 
@@ -501,8 +552,9 @@
         const shortDye = shortId(g.saleOrderNo);
         return `<button type="button" class="chip" data-ids="${esc(ids.join(","))}"${sel}>
           <span class="chip-group">
-            <span class="chip-so" title="${esc(g.fabricSO)} / ${esc(g.saleOrderNo)}">${esc(shortFab)} · ${esc(shortDye)}</span>
-            <span class="chip-meta">${g.lines.length} line${g.lines.length === 1 ? "" : "s"} · ${fmt(g.qty)} kg</span>
+            <span class="chip-so" title="${esc(g.fabricSO)} / ${esc(g.saleOrderNo)}">${esc(shortFab)}</span>
+            <span class="chip-meta">${esc(shortDye)}</span>
+            <span class="chip-meta">${g.lines.length} line${g.lines.length === 1 ? "" : "s"}, ${fmt(g.qty)} kg</span>
           </span>
           ${warn}
         </button>`;
@@ -547,7 +599,7 @@
   function renderLinesTable() {
     const tbody = document.querySelector("#tbl-lines tbody");
     if (!state.orders.length) {
-      tbody.innerHTML = `<tr><td colspan="13"><div class="empty"><strong>No dyeing lines</strong>New Line, then Run AI Plan.</div></td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="14"><div class="empty"><strong>No dyeing lines</strong>Add a line, then pack vessels.</div></td></tr>`;
       return;
     }
     const byId = new Map((state.plan?.lines || []).map((l) => [l.id, l]));
@@ -571,6 +623,7 @@
           <td class="mono truncate" translate="no" title="${esc(o.mixing)}">${esc(o.mixing)}</td>
           <td>${esc(o.warpWeft)}</td>
           <td class="mono">${fmt(o.orderQty)}</td>
+          <td class="mono">${esc(o.noOfCreels ?? 1)}</td>
           <td>
             <div class="norm-cell">
               <input class="cell norm" type="number" step="any" value="${esc(normVal)}" aria-label="Norm percent L${esc(o.lineNo)}">
@@ -627,7 +680,7 @@
     const tbody = document.querySelector("#tbl-orders-full tbody");
     if (!tbody) return;
     if (!state.orders.length) {
-      tbody.innerHTML = `<tr><td colspan="11"><div class="empty"><strong>Empty order set</strong>New Line → Run AI Plan.</div></td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="11"><div class="empty"><strong>Empty order set</strong>Add a line, then pack vessels.</div></td></tr>`;
       return;
     }
     tbody.innerHTML = state.orders
@@ -668,7 +721,7 @@
     const el = document.getElementById("kpi-strip");
     if (!el) return;
     const g = state.plan?.groups || [];
-    const lots = g.filter((x) => x.vessel != null).length;
+    const lots = g.reduce((s, x) => s + (x.vessel != null ? x.lotCount || 1 : 0), 0);
     const fills = g.filter((x) => x.fillRatio != null).map((x) => x.fillRatio);
     const avg = fills.length ? (fills.reduce((a, b) => a + b, 0) / fills.length) * 100 : 0;
     const under = g.filter((x) => x.underload).length;
@@ -686,22 +739,22 @@
     const body = document.getElementById("ai-plan-body");
     const modeTag = document.getElementById("pack-mode-tag");
     if (modeTag) {
-      modeTag.textContent = state.autoPlanMode ? "Inference" : "Classic";
+      modeTag.textContent = state.autoPlanMode ? "Packed" : "Classic";
       modeTag.className = state.autoPlanMode ? "tag ok" : "tag";
     }
     if (!body) return;
     const groups = state.plan?.groups || [];
     if (!groups.length) {
-      body.innerHTML = `<div class="empty"><strong>Model idle</strong>Ingest lines on Yarn dyeing, then Run AI Plan.</div>`;
+      body.innerHTML = `<div class="empty"><strong>No vessel pack yet</strong>Plan the order, or pack vessels from Yarn dyeing.</div>`;
       return;
     }
-    const lots = groups.filter((x) => x.vessel != null).length;
+    const lots = groups.reduce((s, x) => s + (x.vessel != null ? x.lotCount || 1 : 0), 0);
     const fills = groups.filter((x) => x.fillRatio != null).map((x) => x.fillRatio);
     const avg = fills.length ? Math.round((fills.reduce((a, b) => a + b, 0) / fills.length) * 100) : null;
     const under = groups.filter((x) => x.underload).length;
     const suggest = groups.filter((x) => x.suggest != null).length;
     const bad = groups.filter((x) => !x.vesselOk).length;
-    const modeLabel = state.autoPlanMode ? "Inference" : "Classic";
+    const modeLabel = state.autoPlanMode ? "Packed" : "Classic";
     const cards = groups
       .map((g) => {
         const key = groupKey(g);
@@ -720,7 +773,8 @@
         return `<article class="ai-card ${cls}" data-key="${esc(key)}">
           <div>
             <h3 translate="no">${esc((g.productCode || "").slice(0, 42))}${g.clubbed ? ' <span class="tag club">Clubbed</span>' : ""}</h3>
-            <p class="meta">Lines ${esc(g.lineNos.join(" + "))} · ${esc(shades)} · ${fmt(g.packages, 3)} pkg → Vessel <strong>${esc(g.vessel ?? "—")}</strong></p>
+            <p class="meta">Lines ${esc(g.lineNos.join(" + "))} · ${esc(shades)} · ${fmt(g.packages, 3)} pkg → Vessel <strong>${esc(g.vessel ?? "—")}</strong>${lotMeta(g)}</p>
+            ${workbookNote(g)}
           </div>
           <div class="ai-actions">${status}${suggestBtn}<button type="button" class="btn sm ghost ai-open-lots">Inspect</button></div>
           <div class="fill-bar" aria-hidden="true"><i style="width:${pct}%"></i></div>
@@ -729,12 +783,12 @@
       .join("");
     body.innerHTML = `
       <div class="ai-hero">
-        <div class="ai-stat"><div class="k">Engine</div><div class="v ${state.autoPlanMode ? "ok" : ""}">${esc(modeLabel)}</div></div>
-        <div class="ai-stat"><div class="k">Lots packed</div><div class="v">${lots}/${groups.length}</div></div>
+        <div class="ai-stat"><div class="k">Pack</div><div class="v ${state.autoPlanMode ? "ok" : ""}">${esc(modeLabel)}</div></div>
+        <div class="ai-stat"><div class="k">Dyeing lots</div><div class="v">${lots}</div></div>
         <div class="ai-stat"><div class="k">Avg fill</div><div class="v">${avg != null ? avg + "%" : "—"}</div></div>
         <div class="ai-stat"><div class="k">Review queue</div><div class="v ${under + bad + suggest ? "warn" : "ok"}">${under + bad + suggest}</div></div>
       </div>
-      <p class="hint" style="margin:0">Model proposals — ${suggest} alternate tank${suggest === 1 ? "" : "s"}, ${under} underload${under === 1 ? "" : "s"}, ${bad} blocked.</p>
+      <p class="hint" style="margin:0">${suggest} alternate tank${suggest === 1 ? "" : "s"}, ${under} underload${under === 1 ? "" : "s"}, ${bad} blocked.</p>
       <div class="ai-queue">${cards}</div>`;
     body.querySelectorAll(".ai-open-lots").forEach((btn) => {
       btn.addEventListener("click", () => setVesselTab("lots"));
@@ -767,16 +821,37 @@
     return [...new Set(g.lines.map((l) => l.labRef || l.shade || "").filter(Boolean))];
   }
 
+  function lotMeta(g) {
+    if (!(g.creelCount > 1)) return "";
+    const lots = g.lotCount || 1;
+    return ` · ${esc(g.lotDetails || "")} · ${lots} lot${lots === 1 ? "" : "s"} · ${esc(g.creelsPerLot)} creel${g.creelsPerLot === 1 ? "" : "s"} each`;
+  }
+
+  function workbookNote(g) {
+    const wb = g.workbook;
+    if (!wb) return "";
+    const vesselOk = Number(g.vessel) === Number(wb.vessel);
+    const lotsOk = Number(g.lotCount || 1) === Number(wb.lots);
+    const pkgOk = Math.abs(Math.round(g.packages) - Number(wb.packages)) <= 1;
+    if (!wb.infeasible && vesselOk && lotsOk && pkgOk) {
+      return `<div class="wb-note match">Workbook ${esc(wb.detail)} on V${esc(wb.vessel)} — matches.</div>`;
+    }
+    if (wb.infeasible) {
+      return `<div class="wb-note fix">Workbook ${esc(wb.detail)} on V${esc(wb.vessel)} does not fit (${esc(wb.packages)} pkg &gt; ${esc(wb.vessel)}). Model books ${esc(g.lotDetails)} on V${esc(g.vessel)}.</div>`;
+    }
+    return `<div class="wb-note fix">Workbook ${esc(wb.detail)} on V${esc(wb.vessel)}. Model books ${esc(g.lotDetails)} on V${esc(g.vessel)}.</div>`;
+  }
+
   function renderVessels() {
     const grid = document.getElementById("vessel-grid");
     const groups = state.plan?.groups || [];
     const modeTag = document.getElementById("pack-mode-tag");
     if (modeTag) {
-      modeTag.textContent = state.autoPlanMode ? "Inference" : "Classic";
+      modeTag.textContent = state.autoPlanMode ? "Packed" : "Classic";
       modeTag.className = state.autoPlanMode ? "tag ok" : "tag";
     }
     if (!groups.length) {
-      grid.innerHTML = `<div class="empty"><strong>No vessel plan yet</strong>Run AI Plan from Yarn dyeing or Inference.</div>`;
+      grid.innerHTML = `<div class="empty"><strong>No vessel plan yet</strong>Pack vessels from Yarn dyeing.</div>`;
       return;
     }
     grid.innerHTML = groups
@@ -787,7 +862,12 @@
         const cls = !g.vesselOk ? "bad" : g.underload ? "under" : "";
         const minTop = (1 - 0.65) * 100;
         const shades = allShades(g);
-        const parts = g.lines.map((l) => `L${l.lineNo} ${fmt(l.orderQty)}kg`).join(" · ");
+        const parts = g.lines
+          .map((l) => {
+            const qty = g.creelCount > 1 ? l.orderQty / g.creelCount : l.orderQty;
+            return g.creelCount > 1 ? `L${l.lineNo} ${fmt(qty)}kg/creel` : `L${l.lineNo} ${fmt(qty)}kg`;
+          })
+          .join(" · ");
         const suggestBtn =
           g.suggest != null
             ? `<button type="button" class="btn sm suggest apply-suggest">Apply Suggested Smaller Vessel · V${esc(g.suggest)}</button>`
@@ -798,7 +878,7 @@
         return `<article class="vessel-card ${cls}" data-key="${esc(key)}">
           <div class="vc-top">
             <div>
-              <div class="vc-title">${g.clubbed ? "Clubbed lot" : "Single lot"} · V${g.vessel ?? "—"}${g.lotIndex != null && g.lotIndex > 1 ? ` · part ${g.lotIndex}` : ""}</div>
+              <div class="vc-title">${g.clubbed ? "Clubbed lot" : "Single lot"} · V${g.vessel ?? "—"}${g.lotCount > 1 ? ` · ${g.lotCount} lots` : ""}${g.lotIndex != null && g.lotIndex > 1 ? ` · part ${g.lotIndex}` : ""}</div>
               <div class="vc-sub">${esc(g.warpWeft)} · ${esc(formatDate(g.reqDate))}</div>
               <div class="shades" title="${esc(shades.join(" | "))}">${esc(shades.join(" · ") || "—")}</div>
             </div>
@@ -815,7 +895,10 @@
           <div class="club-meta">
             <span><strong>${fmt(g.packages, 2)}</strong> pkg</span>
             <span>cone ${fmt(g.coneWeight, 2)} kg</span>
+            ${g.creelCount > 1 ? `<span>${esc(g.creelsPerLot)} of ${esc(g.creelCount)} creels</span>` : ""}
           </div>
+          ${g.lotDetails ? `<div class="lot-detail">${esc(g.lotDetails)}</div>` : ""}
+          ${workbookNote(g)}
           ${catNote}
           <select class="vessel-select" aria-label="Vessel capacity" ${g.packages == null ? "disabled" : ""}>
             ${vesselOptions(g.vessel)}
@@ -878,9 +961,13 @@
         const parts = g.lines
           .map((l) => (l.inputQty != null ? fmt(l.inputQty, 3) : "?"))
           .join(" + ");
+        const creelLine =
+          g.creelCount > 1
+            ? `Per creel ${fmt(g.perCreelPackages, 3)} pkg · club ${g.creelsPerLot} creel${g.creelsPerLot === 1 ? "" : "s"} → ${fmt(g.packages, 3)} pkg`
+            : "";
         const formula =
           g.packages != null
-            ? `(${parts}) ÷ ${fmt(g.coneWeight, 3)} = ${fmt(g.packages, 3)} packages`
+            ? `(${parts}) ÷ ${fmt(g.coneWeight, 3)} = ${fmt(g.fullPackages != null ? g.fullPackages : g.packages, 3)} packages${creelLine ? `\n${creelLine}` : ""}`
             : "Packages unavailable — fix join / cone first.";
         return `<div class="club-card">
           <header>
@@ -889,9 +976,11 @@
           </header>
           <div class="club-reason">${esc(clubReason(g))}</div>
           <ul class="club-members">${members}</ul>
-          <div class="club-formula">${esc(formula)}</div>
+          <div class="club-formula">${esc(formula)}${g.lotDetails ? `\n${esc(g.lotDetails)}` : ""}</div>
+          ${workbookNote(g)}
           <div class="club-meta">
             <span>Vessel ${g.vessel ?? "—"}</span>
+            <span>${g.lotCount > 1 ? `${g.lotCount} lots` : "1 lot"}</span>
             <span>${esc(formatDate(g.reqDate))}</span>
           </div>
         </div>`;
@@ -972,7 +1061,7 @@
       .map((g) => {
         const shades = allShades(g).join(" · ") || "—";
         return `<li>
-          <strong>V${esc(g.vessel)}</strong> · ${fmt(g.packages, 2)} pkg · ${g.clubbed ? "Clubbed" : "Solo"}
+          <strong>V${esc(g.vessel)}</strong> · ${fmt(g.packages, 2)} pkg${g.lotCount > 1 ? ` · ×${g.lotCount} lots` : ""} · ${g.clubbed ? "Clubbed" : "Solo"}
           <div class="mono" translate="no">${esc(g.productCode)}</div>
           <div>Lines ${esc(g.lineNos.join(" + "))}</div>
           <div>${esc(shades)}</div>
@@ -988,7 +1077,7 @@
     const groupsByKey = new Map((state.plan?.groups || []).map((g) => [groupKey(g), g]));
     panel?.classList.add("reveal");
     if (!rows.length) {
-      tbody.innerHTML = `<tr><td colspan="9"><div class="empty">Summary 1 rows appear after a successful plan.</div></td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="11"><div class="empty">Summary 1 rows appear after a successful plan.</div></td></tr>`;
       return;
     }
     tbody.innerHTML = rows
@@ -997,6 +1086,8 @@
         const shades = g ? allShades(g).join(" · ") : "";
         return `<tr>
         <td class="mono"><strong>${esc(r.dyeingVessel)}</strong> <span class="tag">${esc(r.vesselCategory || "")}</span></td>
+        <td class="mono">${esc(r.lotCount || 1)}</td>
+        <td class="mono">${esc(r.lotDetails || "—")}</td>
         <td class="mono">${fmt(r.packages, 3)}</td>
         <td>${r.fillPct != null ? r.fillPct + "%" : "—"}${r.underload ? ' <span class="tag warn">low</span>' : ""}</td>
         <td class="mono" title="${esc(r.inputDate || "")}">${esc(formatDate(r.inputDate))}</td>
@@ -1383,6 +1474,35 @@
     toast(result.allPass ? `Verify PASS ${result.pass}/${result.total}` : `Verify FAIL ${result.fail} issues`);
   }
 
+  function verifyMultiCreel() {
+    const pack = window.AURO_MULTI_CREEL;
+    const demoPlan = plan(cloneOrders(pack.orders), seedData, {}, {}, { autoPlan: true });
+    const result = runMultiCreelCheck(demoPlan, pack.expectations);
+    const box = document.getElementById("verify-creel-result");
+    box.className = "verify-box " + (result.allPass ? "pass" : "fail");
+    const lines = result.checks
+      .map((c) => {
+        const fails = c.tests.filter((t) => !t.pass);
+        if (!fails.length) {
+          const note = c.tests.map((t) => `${t.name}: ${t.actual}`).join(" · ");
+          return `✓ ${c.labRef}${note ? `\n  ${note}` : ""}`;
+        }
+        return `✗ ${c.labRef}\n  ${fails.map((t) => `${t.name}: expected ${t.expected}, got ${t.actual}`).join("\n  ")}`;
+      })
+      .join("\n");
+    box.textContent = `${result.allPass ? "PASS" : "FAIL"} — ${result.pass}/${result.total}\n${lines}\nDK NAVY workbook vessel 200 cannot hold 221 packages; the model uses the smallest Master1 vessel that keeps fill ≥ 90%.`;
+    toast(result.allPass ? `Multi-creel PASS ${result.pass}/${result.total}` : `Multi-creel FAIL ${result.fail} issues`);
+  }
+
+  function loadMultiCreel() {
+    pushHistory();
+    seedMultiCreel({ resetMasters: true });
+    persist();
+    replan();
+    setView("stage2");
+    toast("Loaded multi-creel example");
+  }
+
   /* —— helpers —— */
   function esc(s) {
     return String(s ?? "")
@@ -1395,6 +1515,409 @@
   function fmt(n, d = 2) {
     if (n == null || n === "" || Number.isNaN(Number(n))) return "—";
     return numFmt(d).format(Number(n));
+  }
+
+  const RULE_FIELDS = [
+    ["loomMultiple", "Loom multiple"],
+    ["secondChoiceGateDays", "Second-choice gate (days)"],
+    ["secondChoiceDays", "Second choice (days)"],
+    ["prepDays", "Warping / sizing days"],
+    ["packDays", "Packing days"],
+    ["secondChoiceExtraDays", "Second-choice extra days"],
+    ["splitAfterDays", "Split beams after (days)"],
+    ["yarnPushDays", "Yarn push (days)"],
+    ["targetBeamM", "Target beam (m)"],
+    ["minBeamAjM", "Airjet min beam (m)"],
+    ["minBeamRapierM", "Rapier min beam (m)"],
+  ];
+
+  function renderRules() {
+    const form = document.getElementById("form-rules");
+    if (!form || !window.AuroCommitment) return;
+    const rules = window.AuroCommitment.defaultRules(state.rules);
+    state.rules = rules;
+    form.innerHTML = RULE_FIELDS.map(([key, label]) =>
+      `<label>${esc(label)}<input name="${esc(key)}" type="number" step="any" value="${esc(rules[key])}"></label>`
+    ).join("");
+  }
+
+  function saveRules() {
+    const form = document.getElementById("form-rules");
+    if (!form) return;
+    const next = {};
+    RULE_FIELDS.forEach(([key]) => {
+      next[key] = Number(form.elements[key].value);
+    });
+    state.rules = window.AuroCommitment.defaultRules(next);
+    persist();
+    toast("Weaving rules saved");
+  }
+
+  function readCommitForm() {
+    const form = document.getElementById("form-commit");
+    if (!form) return state.commitOrder || {};
+    const val = (name) => form.elements[name]?.value;
+    const num = (name) => {
+      const raw = val(name);
+      return raw === "" || raw == null ? null : Number(raw);
+    };
+    return {
+      docNo: val("docNo"),
+      customerDate: val("customerDate"),
+      approvalDate: val("approvalDate"),
+      revisedCrDate: val("revisedCrDate") || null,
+      construction: val("construction"),
+      greyK1: val("greyK1"),
+      loomsQty: val("loomsQty"),
+      k5Code: val("k5Code"),
+      k5Days: num("k5Days"),
+      greigeMetres: num("greigeMetres"),
+      creels: num("creels") || 1,
+      loomFamily: val("loomFamily") || "AJ",
+      loomType: val("loomType"),
+      metresPerDay: num("metresPerDay"),
+      rpm: num("rpm"),
+      ppi: num("ppi"),
+      efficiency: num("efficiency"),
+      reedCount: num("reedCount"),
+      reedSpace: num("reedSpace"),
+      plannedLooms: num("plannedLooms"),
+      engagedReeds: num("engagedReeds") || 0,
+      reedCost: num("reedCost"),
+      yarnComment: val("yarnComment"),
+      yarnCount: val("yarnCount"),
+      stockKg: num("stockKg"),
+      pendingKg: num("pendingKg"),
+      yarnDate: val("yarnDate") || null,
+    };
+  }
+
+  function renderCommitForm() {
+    const form = document.getElementById("form-commit");
+    const order = state.commitOrder;
+    if (!form || !order) return;
+    Object.keys(order).forEach((key) => {
+      if (form.elements[key] && order[key] != null) form.elements[key].value = order[key];
+    });
+  }
+
+  function fillK5Days() {
+    const form = document.getElementById("form-commit");
+    if (!form || !state.constraints) return;
+    const days = state.constraints.k5Days(form.elements.k5Code.value);
+    if (days != null) form.elements.k5Days.value = days;
+  }
+
+  function lookupYarnIntoForm() {
+    const form = document.getElementById("form-commit");
+    if (!form || !state.constraints) return null;
+    const hit = state.constraints.lookupGreyYarn({
+      comment: form.elements.yarnComment.value,
+      count: form.elements.yarnCount.value,
+    });
+    if (!hit) return null;
+    if (form.elements.stockKg.value === "") form.elements.stockKg.value = hit.stockKg;
+    if (form.elements.pendingKg.value === "") form.elements.pendingKg.value = hit.pendingKg;
+    if (!form.elements.yarnDate.value && hit.yarnDate) form.elements.yarnDate.value = hit.yarnDate;
+    return hit;
+  }
+
+  function planOrder(opts = {}) {
+    if (!window.AuroChain) {
+      toast("Planning chain is not loaded");
+      return;
+    }
+    if (!state.orders.length) {
+      if (!opts.quiet) toast("Add dyeing lines before planning the order");
+      return;
+    }
+    const formOrder = readCommitForm();
+    if (!formOrder.customerDate || !formOrder.approvalDate || !formOrder.greigeMetres) {
+      if (!opts.quiet) {
+        setView("stage3");
+        toast("Enter customer date, approval date, and greige metres");
+      }
+      return;
+    }
+    const preview = readCommitForm();
+    const mixingLines = state.orders.some((line) => line.mixing);
+    if (!(mixingLines && preview.stockKg == null && preview.pendingKg == null)) lookupYarnIntoForm();
+    const order = { ...(state.commitOrder || {}), ...readCommitForm() };
+    if (order.k5Days == null && state.constraints) {
+      const days = state.constraints.k5Days(order.k5Code);
+      if (days != null) {
+        order.k5Days = days;
+        const k5Field = document.getElementById("form-commit")?.elements.k5Days;
+        if (k5Field) k5Field.value = days;
+      }
+    }
+    const yarn = {
+      stockKg: order.stockKg,
+      pendingKg: order.pendingKg,
+      yarnDate: order.yarnDate,
+    };
+    const hasYarn = order.stockKg != null || order.pendingKg != null;
+    const constraints = state.constraints || {
+      rules: state.rules,
+      k5Days: () => order.k5Days,
+      reedAvailable: () => null,
+      loomWindow: () => ({ start: null, end: null, shifted: false }),
+    };
+    constraints.rules = state.rules;
+    if (!opts.quiet) pushHistory();
+    const result = window.AuroChain.planChain(
+      {
+        ...order,
+        rules: state.rules,
+        yarn: hasYarn ? yarn : null,
+        yarnOk: hasYarn ? undefined : true,
+        lines: state.orders,
+        overrides: state.overrides,
+        vesselOverrides: state.vesselOverrides,
+      },
+      constraints,
+      planData(),
+      { autoPlan: true }
+    );
+    state.commitOrder = order;
+    state.chain = result;
+    state.orders = result.lines;
+    state.autoPlanMode = true;
+    state.plan = result.dyeing;
+    persist();
+    renderAll();
+    if (!opts.stay) setView("stage3");
+    if (!opts.quiet) toast(result.shiftReason ? "Planned · " + result.shiftReason : "Order planned");
+  }
+
+  function showDate(iso) {
+    if (!iso) return "—";
+    const d = new Date(String(iso) + "T00:00:00");
+    return Number.isNaN(d.getTime()) ? String(iso) : dateFmt.format(d);
+  }
+
+  function statusTag(ok, yes, no) {
+    return `<span class="tag ${ok ? "ok" : "bad"}">${ok ? yes : no}</span>`;
+  }
+
+  function renderChain() {
+    const kpis = document.getElementById("commit-kpis");
+    const trace = document.getElementById("commit-trace");
+    const yarnBox = document.getElementById("yarn-balance");
+    const chain = state.chain;
+    if (!kpis || !trace || !yarnBox) return;
+    const stepsBox = document.getElementById("plan-steps");
+    if (!chain) {
+      kpis.innerHTML = "";
+      trace.textContent = "Enter the order and run Plan order.";
+      yarnBox.innerHTML = `<p class="empty-note">Plan an order to see the grey-yarn check.</p>`;
+      if (stepsBox) stepsBox.innerHTML = `<li class="plan-step-empty">Plan the order to see the seven steps.</li>`;
+      const plotBody = document.querySelector("#tbl-loom-plot tbody");
+      if (plotBody) plotBody.innerHTML = `<tr><td colspan="4">Plan an order to plot looms.</td></tr>`;
+      return;
+    }
+    const c = chain.commitment;
+    kpis.innerHTML = [
+      ["Customer", state.commitOrder?.customerDate],
+      ["Weaving CR", c.weavingCommitment],
+      ["Dyed yarn", chain.dyeingDate],
+      ["Earliest weave", chain.weaveStart],
+      ["Greige date", chain.greigeDate],
+      ["Commitment", chain.offeredCommitment],
+    ].map(([k, v]) => `<div class="kpi"><div class="k">${esc(k)}</div><div class="v">${esc(showDate(v))}</div></div>`).join("")
+      + (chain.shiftReason ? `<p class="shift-note">Moved by ${esc(chain.shiftReason)}</p>` : "");
+
+    if (stepsBox) {
+      stepsBox.innerHTML = (chain.steps || []).map((step) => `<li>
+        <strong>${esc(step.name)}</strong>
+        <span>${esc(step.detail)}</span>
+      </li>`).join("") || `<li class="plan-step-empty">No planning steps returned.</li>`;
+    }
+
+    const steps = (chain.steps || []).map((step) => `${step.n}. ${step.name}: ${step.detail}`);
+    const match = chain.loomMatch && chain.loomMatch.row;
+    const lines = [
+      ...steps,
+      "",
+      `Gap days: ${fmt(c.gapDays, 1)}`,
+      `Second choice: ${c.secondChoice ? "yes — " + (c.secondChoiceReason || "") : "no"}`,
+      `Anchor: ${c.anchorDate}`,
+      `K5 days: ${fmt(c.k5Days, 2)}${chain.k5Missing ? " (code not in lead-time master)" : ""}`,
+      `Weaving commitment: ${c.weavingCommitment}`,
+      `Metres/day: ${fmt(c.metresPerDay, 2)}`,
+      `Unsplit loom days: ${fmt(c.unsplitDays, 2)}`,
+      `Beams: ${c.beamCount} × ${fmt(c.beamLength, 1)} m · parallel looms ${c.parallelLooms}`,
+      `Weave days: ${fmt(c.weaveDays, 2)} · taper days ${fmt(c.taperDays, 2)}`,
+      `Offsets: prep ${c.prepDays} + pack ${c.packDays} + second-choice extra ${c.extraDays}`,
+      `Dyed-yarn offset: ${fmt(c.dyedOffsetDays, 2)} days → ${c.dyedYarnDate}`,
+      `Yarn offer: ${c.yarnOfferDate || "—"}`,
+      `Dyeing date used: ${chain.dyeingDate}`,
+      match
+        ? `Loom match: ${match.greyK1} · ${match.loomType} · ${fmt(match.prodPerLoom, 0)} m/day · ${(chain.loomMatch.reasons || []).join(", ")}`
+        : "Loom match: none on the loom plan",
+      `Weave start: ${chain.weaveStart || "—"}`,
+      `Loom window: ${chain.loomWindow?.start || "—"} to ${chain.loomWindow?.end || "—"}${chain.loomWindow?.shifted ? " (shifted)" : ""}`,
+      `Greige date: ${chain.greigeDate || "—"}`,
+      chain.reed
+        ? `Reed buy: ${chain.reed.toProcure} (available ${fmt(chain.reed.available, 0)}, cost ${fmt(chain.reed.cost, 0)})${chain.reed.warning ? " · " + chain.reed.warning : ""}`
+        : "Reed buy: no reed lookup",
+      `Vessel lots: ${chain.dyeing ? chain.dyeing.summary.length : 0}`,
+    ];
+    trace.textContent = lines.join("\n");
+
+    const plotBody = document.querySelector("#tbl-loom-plot tbody");
+    if (plotBody) {
+      const plot = chain.loomWindow?.plot || [];
+      plotBody.innerHTML = plot.length
+        ? plot.map((row) => `<tr><td>${esc(row.date)}</td><td>${esc(row.booked)}</td><td>${esc(row.free)}</td><td>${esc(row.assigned)}</td></tr>`).join("")
+        : `<tr><td colspan="4">No loom days plotted.</td></tr>`;
+    }
+
+    const y = chain.yarn || {};
+    const checks = chain.yarnChecks;
+    const yarnDate = chain.yarnLookup?.yarnDate || state.commitOrder?.yarnDate || "";
+    let html = `<div class="yarn-summary">
+      <div><span>Need</span><strong>${esc(fmt(chain.needKg, 2))} kg</strong></div>
+      <div><span>Stock</span><strong>${esc(fmt(y.stockKg, 2))} kg</strong></div>
+      <div><span>Dyed-yarn pending</span><strong>${esc(fmt(y.pendingKg, 2))} kg</strong></div>
+      <div><span>Stock − pending</span><strong>${esc(fmt(y.difference, 2))} kg</strong></div>
+      <div><span>Grey yarn date</span><strong>${esc(showDate(yarnDate))}</strong></div>
+      <div><span>Cover</span>${statusTag(!!(checks ? checks.ok : y.ok), "Covered", "Short")}</div>
+    </div>`;
+    if (chain.yarnLookup && chain.yarnLookup.matches != null) {
+      html += `<p class="empty-note">Dashboard matches: ${esc(chain.yarnLookup.matches)}. Per-day flow ${esc(fmt(chain.yarnLookup.perDayFlow, 2))}.</p>`;
+    }
+    if (checks) {
+      html += `<h3 class="yarn-sub">Count-wise</h3>
+        <div class="table-wrap"><table class="data"><thead><tr>
+          <th>Count</th><th>Need kg</th><th>Stock kg</th><th>Pending kg</th><th>Difference</th><th>Cover</th>
+        </tr></thead><tbody>${checks.counts.map((row) => `<tr>
+          <td>${esc(row.count)}</td>
+          <td>${esc(fmt(row.needKg, 2))}</td>
+          <td>${esc(fmt(row.stockKg, 2))}</td>
+          <td>${esc(fmt(row.pendingKg, 2))}</td>
+          <td>${esc(fmt(row.difference, 2))}</td>
+          <td>${statusTag(row.ok, "Covered", "Short")}</td>
+        </tr>`).join("")}</tbody></table></div>
+        <h3 class="yarn-sub">Mixings</h3>
+        <div class="table-wrap"><table class="data"><thead><tr>
+          <th>Mixing</th><th>Warp kg</th><th>Weft kg</th><th>Need kg</th><th>Stock kg</th><th>Pending kg</th><th>Difference</th><th>Yarn date</th><th>Cover</th>
+        </tr></thead><tbody>${checks.mixings.map((row) => `<tr>
+          <td>${esc(row.mixing)}${row.normMissing ? `<small class="row-note">Norm missing</small>` : ""}${row.found ? "" : `<small class="row-note">Not on dashboard</small>`}</td>
+          <td>${esc(fmt(row.warpKg, 2))}</td>
+          <td>${esc(fmt(row.weftKg, 2))}</td>
+          <td>${esc(fmt(row.needKg, 2))}</td>
+          <td>${esc(fmt(row.stockKg, 2))}</td>
+          <td>${esc(fmt(row.pendingKg, 2))}</td>
+          <td>${esc(fmt(row.difference, 2))}</td>
+          <td>${esc(row.yarnDate ? showDate(row.yarnDate) : "—")}</td>
+          <td>${statusTag(row.ok, "Covered", "Short")}</td>
+        </tr>`).join("")}</tbody></table></div>`;
+    }
+    yarnBox.innerHTML = html;
+  }
+
+  function renderOrderIdentity() {
+    const box = document.getElementById("order-identity");
+    if (!box) return;
+    const order = state.commitOrder;
+    if (!order || !order.docNo) {
+      box.innerHTML = `<p class="order-empty">No weaving order loaded. Load BLS81_S81-26004190, or enter the dates and greige metres.</p>`;
+      return;
+    }
+    const warp = state.orders.filter((line) => String(line.warpWeft).toUpperCase() !== "WEFT").reduce((sum, line) => sum + (Number(line.orderQty) || 0), 0);
+    const weft = state.orders.filter((line) => String(line.warpWeft).toUpperCase() === "WEFT").reduce((sum, line) => sum + (Number(line.orderQty) || 0), 0);
+    const facts = [
+      ["Customer", order.customer || "—"],
+      ["Customer date", showDate(order.customerDate)],
+      ["Revised CR", showDate(order.revisedCrDate)],
+      ["Grey K1", order.greyK1 || "—"],
+      ["Dyeing SO", order.dyeingSo || "—"],
+      ["Lines", String(state.orders.length)],
+      ["Warp", warp.toFixed(2) + " kg"],
+      ["Weft", weft.toFixed(2) + " kg"],
+    ];
+    if (order.warpReq != null) facts.push(["Warp req", String(order.warpReq)], ["Weft req", String(order.weftReq)]);
+    box.innerHTML = `<div class="order-board-head">
+        <div>
+          <p class="order-kicker">${esc(order.customer || "Weaving order")}</p>
+          <h2>${esc(order.docNo)}</h2>
+          <p class="order-construction">${esc(order.construction || "Construction not set")}</p>
+        </div>
+        <dl class="order-facts">${facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>
+      </div>`;
+  }
+
+  function loadWeaveOrder() {
+    const pack = (state.weaveOrders || [])[0];
+    if (!pack) {
+      toast("Weaving order file is not loaded");
+      return;
+    }
+    pushHistory();
+    state.commitOrder = {
+      ...pack.order,
+      loomFamily: "AJ",
+      loomType: "",
+      plannedLooms: null,
+      engagedReeds: 0,
+      reedCost: 10000,
+      stockKg: null,
+      pendingKg: null,
+      yarnDate: null,
+    };
+    state.orders = cloneOrders(pack.lines);
+    state.selectedId = state.orders[0]?.id || null;
+    state.overrides = {};
+    state.vesselOverrides = {};
+    state.chain = null;
+    const form = document.getElementById("form-commit");
+    if (form) {
+      ["metresPerDay", "rpm", "ppi", "efficiency", "yarnComment", "yarnCount", "stockKg", "pendingKg", "yarnDate", "loomType", "plannedLooms", "k5Days"].forEach((name) => {
+        if (form.elements[name]) form.elements[name].value = "";
+      });
+    }
+    renderCommitForm();
+    fillK5Days();
+    renderOrderIdentity();
+    persist();
+    replan();
+    toast("Loaded " + pack.order.docNo);
+  }
+
+  function loadWeaveExample() {
+    const fixture = (window.AURO_WEAVE_FIXTURES || [])[0];
+    if (!fixture) return;
+    state.commitOrder = { ...fixture.order, loomFamily: "AJ", loomType: "ZAX(4C)", plannedLooms: 1, reedCount: 96, reedSpace: 73 };
+    renderCommitForm();
+    persist();
+    toast("Loaded 11 Dec Ex.1");
+  }
+
+  function verifyWeave() {
+    const box = document.getElementById("verify-weave-result");
+    const fixtures = window.AURO_WEAVE_FIXTURES || [];
+    const rules = window.AuroCommitment.defaultRules(state.rules);
+    let pass = 0;
+    let fail = 0;
+    const rows = fixtures.map((fx) => {
+      const got = window.AuroCommitment.planCommitment(fx.order, rules);
+      const checks = [];
+      const expect = fx.expect;
+      if (expect.secondChoice != null) checks.push(["second choice", got.secondChoice === expect.secondChoice]);
+      if (expect.weavingCommitment) checks.push(["weaving commitment", got.weavingCommitment === expect.weavingCommitment]);
+      if (expect.parallelLooms != null) checks.push(["parallel looms", got.parallelLooms === expect.parallelLooms]);
+      if (expect.beamCount != null) checks.push(["beams", got.beamCount === expect.beamCount]);
+      if (expect.taperDays != null) checks.push(["taper", got.taperDays === expect.taperDays]);
+      if (expect.extraDays != null) checks.push(["extra days", got.extraDays === expect.extraDays]);
+      const ok = checks.every((c) => c[1]);
+      if (ok) pass += 1;
+      else fail += 1;
+      const detail = checks.map(([n, p]) => `${p ? "ok" : "fail"} ${n}`).join(", ");
+      return `${ok ? "PASS" : "FAIL"} ${fx.name}: ${detail} · dyed ${got.dyedYarnDate} · offset ${got.dyedOffsetDays.toFixed(2)}`;
+    });
+    box.className = "verify-box " + (fail ? "fail" : "pass");
+    box.textContent = `${pass} passed, ${fail} failed\n` + rows.join("\n");
   }
 
   /* —— wire UI —— */
@@ -1440,6 +1963,9 @@
       replan();
       toast("Loaded example2 demo");
     });
+    document.getElementById("btn-load-creel-inline")?.addEventListener("click", loadMultiCreel);
+    document.getElementById("btn-load-creel")?.addEventListener("click", loadMultiCreel);
+    document.getElementById("btn-verify-creel")?.addEventListener("click", verifyMultiCreel);
     document.getElementById("btn-reset-session").addEventListener("click", () => {
       pushHistory();
       localStorage.removeItem(STORAGE_KEY);
@@ -1451,6 +1977,14 @@
     document.getElementById("btn-clear-orders").addEventListener("click", clearOrders);
     document.getElementById("btn-use-master2").addEventListener("click", useMaster2Norms);
     document.getElementById("btn-verify").addEventListener("click", verifySeed);
+    document.getElementById("btn-verify-weave")?.addEventListener("click", verifyWeave);
+    document.getElementById("btn-plan-order")?.addEventListener("click", planOrder);
+    document.getElementById("btn-plan-order-s3")?.addEventListener("click", planOrder);
+    document.getElementById("btn-load-weave")?.addEventListener("click", loadWeaveExample);
+    document.getElementById("btn-load-order")?.addEventListener("click", loadWeaveOrder);
+    document.getElementById("btn-rules-save")?.addEventListener("click", saveRules);
+    document.getElementById("form-commit")?.elements.k5Code?.addEventListener("change", fillK5Days);
+    document.getElementById("form-commit")?.elements.yarnComment?.addEventListener("change", lookupYarnIntoForm);
     document.getElementById("btn-copy-plan").addEventListener("click", copyVesselPlan);
     document.getElementById("btn-copy-csv").addEventListener("click", copyVesselPlan);
     document.getElementById("btn-download-csv").addEventListener("click", downloadVesselPlan);
@@ -1503,11 +2037,39 @@
   function boot() {
     if (!loadSession()) seedDemo({ resetMasters: true });
     if (!state.masters?.master1) state.masters = cloneMasters(seedData);
+    if (!state.rules || state.rules.prepDays == null) {
+      state.rules = window.AuroCommitment.defaultRules(state.rules);
+    }
     bind();
     setVesselTab(state.vesselTab || "ai");
     setMastersTab(state.mastersTab || "m1");
     replan();
-    setView("stage2");
+    renderCommitForm();
+    renderOrderIdentity();
+    setView("stage3");
+    const constraintsReady = window.AuroConstraints?.loadConstraints
+      ? window.AuroConstraints.loadConstraints()
+          .then((loaded) => {
+            state.constraints = loaded;
+            state.constraints.rules = state.rules;
+          })
+          .catch(() => {
+            toast("Constraint snapshots did not load. Stock, looms, and reeds stay on the form.");
+          })
+      : Promise.resolve();
+    const ordersReady = fetch("data/weave-orders.json")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((pack) => {
+        state.weaveOrders = (pack && pack.orders) || [];
+      })
+      .catch(() => {
+        state.weaveOrders = [];
+      });
+    Promise.all([constraintsReady, ordersReady]).then(() => {
+      if (state.commitOrder?.customerDate && state.orders.length) {
+        planOrder({ quiet: true, stay: true });
+      }
+    });
   }
 
   boot();
